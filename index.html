@@ -885,21 +885,35 @@ return d}
 document.addEventListener('change',e=>{if(e.target.id!=='dash-shipdisc')return;st.shipDisc=e.target.checked;try{localStorage.setItem('ykbut_ship_disc',st.shipDisc?'1':'0')}catch{}renderView()});
 
 /* ===== Kirim Email Konfirmasi Pembayaran (Supabase Edge Function: send-order-email) ===== */
+function emailTemplate(o){
+ const total=Number(o.total_price||0),dp=Number(o.dp_amount||0),lunas=o.payment_status==='Lunas',sisa=Math.max(0,total-dp),resi=(o.status==='Pengiriman'||o.status==='Selesai')&&o.tracking_number;
+ const tgl=new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'Asia/Jakarta'}).format(new Date(String(o.order_date).slice(0,10)+'T00:00:00'));
+ const intro=lunas?'Terima kasih, pembayaran Anda telah kami terima dengan lunas.':`Terima kasih, pembayaran DP sebesar ${money(dp)} telah kami terima.`;
+ const closing=lunas?'Pesanan Anda sedang kami proses. Kami akan menginformasikan kembali saat buku dikirim.':`Sisa tagihan sebesar ${money(sisa)} dapat dilunasi sesuai kesepakatan. Pesanan akan kami proses sesuai status yang berlaku.`;
+ const rows=[`No. Pesanan: ${o.id}`,`Tanggal: ${tgl}`,`Buku: ${o.book_title} × ${o.qty}`,`Total: ${money(total)}`,`Status Pembayaran: ${lunas?'Lunas':`DP ${money(dp)} (sisa ${money(sisa)})`}`];
+ if(resi){rows.push(`Ekspedisi: ${o.shipping_vendor||'-'}`);rows.push(`Nomor Resi: ${o.tracking_number}`)}
+ return{subject:`Konfirmasi Pembayaran Pesanan ${o.id} - YKBUT Press`,body:[`Halo ${o.customer_name},`,'',intro,'',...rows,'',closing,'','Jika ada pertanyaan, silakan balas email ini atau hubungi kami melalui WhatsApp 083856620780.','','Salam hangat,','YKBUT Press'].join('\n')}}
 function emailModal(o){
- const sent=o.email_sent_at?new Intl.DateTimeFormat('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}).format(new Date(o.email_sent_at)):'';
- modal(`<div class="p-6 max-w-lg mx-auto"><div class="text-xs text-blue-600 font-black">KIRIM EMAIL</div><h2 class="text-xl font-black mt-1">Konfirmasi pembayaran ke customer</h2><div class="tile mt-4 text-sm space-y-1"><div>Kepada: <b class="break-words">${esc(o.customer_email)}</b></div><div>Pesanan: <b>${esc(o.id)}</b> · ${esc(o.book_title)} × ${num(o.qty)}</div><div>Pembayaran: <b>${esc(o.payment_status)}</b> · Total ${money(o.total_price)}${o.payment_status==='DP / Sebagian'?` · DP ${money(o.dp_amount)}`:''}</div>${(o.status==='Pengiriman'||o.status==='Selesai')&&o.tracking_number?`<div>Resi: <b>${esc(o.shipping_vendor||'')} ${esc(o.tracking_number)}</b></div>`:''}</div>${sent?`<div class="mt-3 p-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">Email untuk pesanan ini sudah dikirim pada ${esc(sent)}${o.email_sent_by?' oleh '+esc(o.email_sent_by):''}. Kirim ulang akan mengirim email yang sama sekali lagi.</div>`:''}<div class="flex justify-end gap-2 mt-5"><button type="button" class="btn soft" data-a="close">Batal</button><button type="button" class="btn primary" id="email-send" data-id="${esc(o.id)}" data-force="${sent?'1':''}"><i class="ph ph-paper-plane-tilt"></i> ${sent?'Kirim Ulang':'Kirim Email'}</button></div></div>`)}
+ const t=emailTemplate(o),sent=o.email_sent_at?new Intl.DateTimeFormat('id-ID',{dateStyle:'medium',timeStyle:'short',timeZone:'Asia/Jakarta'}).format(new Date(o.email_sent_at)):'';
+ st.emailTpl=t;
+ modal(`<form id="email-form" data-id="${esc(o.id)}" data-force="${sent?'1':''}" class="p-6 max-w-2xl mx-auto max-h-[90vh] overflow-auto"><div class="text-xs text-blue-600 font-black">KIRIM EMAIL</div><h2 class="text-xl font-black mt-1">Pratinjau email konfirmasi pembayaran</h2><div class="tile mt-4 text-sm">Kepada: <b class="break-words">${esc(o.customer_email)}</b> · Pesanan <b>${esc(o.id)}</b> · ${esc(o.payment_status)}</div>${sent?`<div class="mt-3 p-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold">Email untuk pesanan ini sudah dikirim pada ${esc(sent)}${o.email_sent_by?' oleh '+esc(o.email_sent_by):''}. Kirim ulang akan mengirim email sekali lagi.</div>`:''}<label class="block text-sm font-bold mt-4">Subjek<input name="subject" class="input mt-1" maxlength="200" required value="${esc(t.subject)}"></label><label class="block text-sm font-bold mt-3">Isi email<textarea name="body" rows="15" required maxlength="5000" class="input mt-1" style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;line-height:1.55">${esc(t.body)}</textarea></label><p class="text-xs text-slate-500 mt-1">Ini teks yang akan dikirim. Anda bisa mengubahnya sebelum mengirim. Email dikirim dengan tampilan rapi (header YKBUT Press).</p><div class="flex flex-wrap justify-end gap-2 mt-5"><button type="button" class="btn soft" data-a="close">Batal</button><button type="button" class="btn soft" data-a="email-reset">Kembalikan template</button><button type="submit" class="btn primary"><i class="ph ph-paper-plane-tilt"></i> ${sent?'Kirim Ulang':'Kirim Email'}</button></div></form>`)}
 document.addEventListener('click',async e=>{
- const a=e.target.closest('[data-a="send-email"]');
- if(a){if(!isWriter())return;try{const o=await api.detail(a.dataset.id);st.detail=o;if(!o.customer_email)return toast('Customer belum memiliki email.','warning');if(o.payment_status==='Belum Bayar')return toast('Email hanya bisa dikirim setelah pembayaran diterima.','warning');emailModal(o)}catch(err){handleError(err)}return}
- const b=e.target.closest('#email-send');
- if(b){if(!isWriter())return;const id=b.dataset.id,force=!!b.dataset.force;setButtonBusy(b,true,'Mengirim…');
-  try{const {data,error}=await sb.functions.invoke('send-order-email',{body:{token,order_id:id,force}});
-   if(error)throw new Error('Layanan email tidak dapat dihubungi. Pastikan Edge Function send-order-email sudah di-deploy.');
-   if(!data||!data.ok){if(data&&data.code==='SESSION'){closeModal();return handleError({message:'SESI_BERAKHIR'})}toast((data&&data.message)||'Gagal mengirim email.','error');return}
-   toast(`Email terkirim ke ${data.to}.`,'success');if(data.warning)toast(data.warning,'warning');
-   closeModal();await detail(id)}
-  catch(err){toast(err.message||'Gagal mengirim email.','error')}
-  finally{if(document.body.contains(b))setButtonBusy(b,false)}}});
+ const a=e.target.closest('[data-a="send-email"],[data-a="email-reset"]');if(!a)return;
+ if(a.dataset.a==='email-reset'){const f=$('#email-form'),t=st.emailTpl;if(f&&t){f.subject.value=t.subject;f.body.value=t.body}return}
+ if(!isWriter())return;
+ try{const o=await api.detail(a.dataset.id);st.detail=o;if(!o.customer_email)return toast('Customer belum memiliki email.','warning');if(o.payment_status==='Belum Bayar')return toast('Email hanya bisa dikirim setelah pembayaran diterima.','warning');emailModal(o)}catch(err){handleError(err)}});
+document.addEventListener('submit',async e=>{
+ if(e.target.id!=='email-form')return;e.preventDefault();if(!isWriter())return;
+ const f=e.target,id=f.dataset.id,force=!!f.dataset.force,subject=f.subject.value.trim(),body=f.body.value.trim();
+ if(!subject||!body)return toast('Subjek dan isi email wajib diisi.','error');
+ const b=f.querySelector('button[type="submit"]');setButtonBusy(b,true,'Mengirim…');
+ try{const {data,error}=await sb.functions.invoke('send-order-email',{body:{token,order_id:id,force,subject,body}});
+  if(error)throw new Error('Layanan email tidak dapat dihubungi. Pastikan Edge Function send-order-email sudah di-deploy.');
+  if(!data||!data.ok){if(data&&data.code==='SESSION'){closeModal();return handleError({message:'SESI_BERAKHIR'})}toast((data&&data.message)||'Gagal mengirim email.','error');return}
+  toast(`Email terkirim ke ${data.to}.`,'success');if(data.warning)toast(data.warning,'warning');
+  closeModal();await detail(id)}
+ catch(err){toast(err.message||'Gagal mengirim email.','error')}
+ finally{if(document.body.contains(b))setButtonBusy(b,false)}});
 
 boot();
 </script></body></html>
